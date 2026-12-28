@@ -1,0 +1,92 @@
+{
+  "product": "Faraday",
+  "runtime": "node",
+  "generatedAt": "2026-12-28T17:56:54.084Z",
+  "node": "22.24.0",
+  "mixFetch": "3.1.2",
+  "tunnelSetupMs": 7339,
+  "coverTraffic": "default Poisson ON",
+  "echoService": "ipify",
+  "directIp": "203.0.113.7",
+  "mixnetIp": "198.51.100.24",
+  "ipsDiffer": true,
+  "bypass": {
+    "appUnexpectedHosts": [],
+    "probeDetected": true,
+    "pass": true
+  },
+  "latency": {
+    "eth_blockNumber": {
+      "mixnet": {
+        "samples": [
+          757,
+          728,
+          770,
+          2816,
+          855
+        ],
+        "median": 770
+      },
+      "direct": {
+        "samples": [
+          8,
+          7,
+          8,
+          7,
+          8
+        ],
+        "median": 8
+      }
+    },
+    "eth_gasPrice": {
+      "mixnet": {
+        "samples": [
+          992,
+          1486,
+          3170,
+          816,
+          5740
+        ],
+        "median": 1486
+      },
+      "direct": {
+        "samples": [
+          9,
+          9,
+          13,
+          8,
+          8
+        ],
+        "median": 9
+      }
+    },
+    "wbnb_totalSupply": {
+      "mixnet": {
+        "samples": [
+          703,
+          635,
+          837,
+          761,
+          1071
+        ],
+        "median": 761
+      },
+      "direct": {
+        "samples": [
+          8,
+          10,
+          9,
+          8,
+          8
+        ],
+        "median": 8
+      }
+    }
+  },
+  "live": {
+    "mainChainId": "0x38",
+    "mainBlock": "0x8772b7c",
+    "testChainId": "0x61",
+    "testBlock": "0x9026c1b"
+  }
+}

@@ -1,0 +1,265 @@
+import {
+  createPublicClient,
+  decodeFunctionResult,
+  encodeFunctionData,
+  http,
+  parseAbi,
+  parseAbiItem,
+  type Address,
+  type Hex,
+} from "viem";
+import { bsc, bscTestnet } from "viem/chains";
+import { NETWORKS, RPC_TIMEOUT_MS, type NetworkId } from "./constants";
+import { shieldedFetch } from "./tunnel";
+
+export type JsonRpcSuccess<T = unknown> = {
+  jsonrpc: string;
+  id: number;
+  result: T;
+};
+
+export async function rawRpc<T = unknown>(
+  rpcUrl: string,
+  method: string,
+  params: unknown[] = [],
+  fetcher: (input: string, init?: RequestInit) => Promise<Response> = shieldedFetch,
+): Promise<{ result: T; ms: number; raw: JsonRpcSuccess<T> }> {
+  const started = performance.now();
+  const response = await fetcher(rpcUrl, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      accept: "application/json",
+    },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+    signal: AbortSignal.timeout(RPC_TIMEOUT_MS),
+  });
+  const ms = Math.round(performance.now() - started);
+  if (!response.ok) {
+    throw new Error(`RPC HTTP ${response.status} for ${method}`);
+  }
+  const payload = (await response.json()) as {
+    result?: T;
+    error?: { message?: string; code?: number };
+  };
+  if (payload.error) {
+    throw new Error(payload.error.message || `RPC error ${payload.error.code}`);
+  }
+  if (!("result" in payload)) {
+    throw new Error(`RPC ${method} returned no result`);
+  }
+  return { result: payload.result as T, ms, raw: payload as JsonRpcSuccess<T> };
+}
+
+export function createShieldedClient(networkId: NetworkId) {
+  const network = NETWORKS[networkId];
+  return createPublicClient({
+    chain: networkId === 56 ? bsc : bscTestnet,
+    transport: http(network.rpcUrl, {
+      fetchFn: shieldedFetch as typeof fetch,
+      timeout: RPC_TIMEOUT_MS,
+    }),
+  });
+}
+
+const ERC20_ABI = parseAbi([
+  "function name() view returns (string)",
+  "function symbol() view returns (string)",
+  "function decimals() view returns (uint8)",
+  "function totalSupply() view returns (uint256)",
+  "function balanceOf(address owner) view returns (uint256)",
+]);
+
+const FACTORY_ABI = parseAbi([
+  "function allPairsLength() view returns (uint256)",
+]);
+
+const ROUTER_ABI = parseAbi([
+  "function factory() view returns (address)",
+  "function WETH() view returns (address)",
+]);
+
+export async function readChainHead(networkId: NetworkId) {
+  const client = createShieldedClient(networkId);
+  const started = performance.now();
+  const [blockNumber, gasPrice, chainId] = await Promise.all([
+    client.getBlockNumber(),
+    client.getGasPrice(),
+    client.getChainId(),
+  ]);
+  return {
+    blockNumber,
+    gasPrice,
+    chainId,
+    ms: Math.round(performance.now() - started),
+  };
+}
+
+export async function readWalletTelemetry(networkId: NetworkId, address: Address) {
+  const client = createShieldedClient(networkId);
+  const started = performance.now();
+  const [balance, nonce] = await Promise.all([
+    client.getBalance({ address }),
+    client.getTransactionCount({ address }),
+  ]);
+  return {
+    balance,
+    nonce,
+    ms: Math.round(performance.now() - started),
+  };
+}
+
+export async function readWbnb(networkId: NetworkId, holder?: Address) {
+  const client = createShieldedClient(networkId);
+  const address = NETWORKS[networkId].wbnb;
+  const started = performance.now();
+  const [name, symbol, decimals, totalSupply, balance] = await Promise.all([
+    client.readContract({ address, abi: ERC20_ABI, functionName: "name" }),
+    client.readContract({ address, abi: ERC20_ABI, functionName: "symbol" }),
+    client.readContract({ address, abi: ERC20_ABI, functionName: "decimals" }),
+    client.readContract({ address, abi: ERC20_ABI, functionName: "totalSupply" }),
+    holder
+      ? client.readContract({
+          address,
+          abi: ERC20_ABI,
+          functionName: "balanceOf",
+          args: [holder],
+        })
+      : Promise.resolve(null),
+  ]);
+  return {
+    address,
+    name,
+    symbol,
+    decimals,
+    totalSupply,
+    balance,
+    ms: Math.round(performance.now() - started),
+  };
+}
+
+export async function readPancake(networkId: NetworkId) {
+  const client = createShieldedClient(networkId);
+  const network = NETWORKS[networkId];
+  const started = performance.now();
+  const [allPairsLength, factory, weth] = await Promise.all([
+    client.readContract({
+      address: network.pancakeFactory,
+      abi: FACTORY_ABI,
+      functionName: "allPairsLength",
+    }),
+    client.readContract({
+      address: network.pancakeRouter,
+      abi: ROUTER_ABI,
+      functionName: "factory",
+    }),
+    client.readContract({
+      address: network.pancakeRouter,
+      abi: ROUTER_ABI,
+      functionName: "WETH",
+    }),
+  ]);
+  return {
+    factoryAddress: network.pancakeFactory,
+    routerAddress: network.pancakeRouter,
+    allPairsLength,
+    factory,
+    weth,
+    ms: Math.round(performance.now() - started),
+  };
+}
+
+export async function customEthCall(
+  networkId: NetworkId,
+  contract: Address,
+  signature: string,
+  args: unknown[],
+) {
+  const normalized = signature.startsWith("function ")
+    ? signature
+    : `function ${signature}`;
+  const item = parseAbiItem(normalized);
+  if (item.type !== "function") {
+    throw new Error("Custom call must be a function signature");
+  }
+  const abi = [item];
+  const data = encodeFunctionData({
+    abi,
+    functionName: item.name,
+    args,
+  });
+  const { result, ms } = await rawRpc<Hex>(NETWORKS[networkId].rpcUrl, "eth_call", [
+    { to: contract, data },
+    "latest",
+  ]);
+  const decoded = decodeFunctionResult({
+    abi,
+    functionName: item.name,
+    data: result,
+  });
+  return { data, raw: result, decoded, ms };
+}
+
+export async function estimateAndBroadcast(options: {
+  networkId: NetworkId;
+  from: Address;
+  to: Address;
+  value: bigint;
+  signedRaw: Hex;
+}) {
+  const network = NETWORKS[options.networkId];
+  const nonceHex = (
+    await rawRpc<Hex>(network.rpcUrl, "eth_getTransactionCount", [
+      options.from,
+      "pending",
+    ])
+  ).result;
+  const gasPrice = (await rawRpc<Hex>(network.rpcUrl, "eth_gasPrice", [])).result;
+  const estimate = (
+    await rawRpc<Hex>(network.rpcUrl, "eth_estimateGas", [
+      {
+        from: options.from,
+        to: options.to,
+        value: `0x${options.value.toString(16)}`,
+      },
+    ])
+  ).result;
+  const hash = (
+    await rawRpc<Hex>(network.rpcUrl, "eth_sendRawTransaction", [options.signedRaw])
+  ).result;
+  return {
+    nonce: Number(BigInt(nonceHex)),
+    gasPrice: BigInt(gasPrice),
+    gas: BigInt(estimate),
+    hash,
+  };
+}
+
+export async function prepareTransfer(networkId: NetworkId, from: Address) {
+  const network = NETWORKS[networkId];
+  const [nonceHex, gasPriceHex, chainIdHex] = await Promise.all([
+    rawRpc<Hex>(network.rpcUrl, "eth_getTransactionCount", [from, "pending"]).then(
+      (r) => r.result,
+    ),
+    rawRpc<Hex>(network.rpcUrl, "eth_gasPrice", []).then((r) => r.result),
+    rawRpc<Hex>(network.rpcUrl, "eth_chainId", []).then((r) => r.result),
+  ]);
+  return {
+    nonce: Number(BigInt(nonceHex)),
+    gasPrice: BigInt(gasPriceHex),
+    chainId: Number(BigInt(chainIdHex)),
+  };
+}
+
+export async function waitForReceipt(networkId: NetworkId, hash: Hex, attempts = 20) {
+  const network = NETWORKS[networkId];
+  for (let i = 0; i < attempts; i += 1) {
+    const { result } = await rawRpc<{
+      status?: string;
+      blockNumber?: string;
+    } | null>(network.rpcUrl, "eth_getTransactionReceipt", [hash]);
+    if (result) return result;
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+  }
+  return null;
+}
