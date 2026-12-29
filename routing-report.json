@@ -1,10 +1,10 @@
 {
   "product": "Faraday",
   "runtime": "node",
-  "generatedAt": "2026-12-28T17:56:54.084Z",
+  "generatedAt": "2026-12-28T18:33:25.894Z",
   "node": "22.24.0",
   "mixFetch": "3.1.2",
-  "tunnelSetupMs": 7339,
+  "tunnelSetupMs": 4914,
   "coverTraffic": "default Poisson ON",
   "echoService": "ipify",
   "directIp": "203.0.113.7",
@@ -19,42 +19,42 @@
     "eth_blockNumber": {
       "mixnet": {
         "samples": [
-          757,
-          728,
-          770,
-          2816,
-          855
+          633,
+          352,
+          352,
+          332,
+          451
         ],
-        "median": 770
+        "median": 352
       },
       "direct": {
         "samples": [
-          8,
           7,
           8,
-          7,
-          8
+          12,
+          6,
+          6
         ],
-        "median": 8
+        "median": 7
       }
     },
     "eth_gasPrice": {
       "mixnet": {
         "samples": [
-          992,
-          1486,
-          3170,
-          816,
-          5740
+          425,
+          535,
+          619,
+          557,
+          418
         ],
-        "median": 1486
+        "median": 535
       },
       "direct": {
         "samples": [
-          9,
-          9,
           13,
+          14,
           8,
+          9,
           8
         ],
         "median": 9
@@ -63,30 +63,30 @@
     "wbnb_totalSupply": {
       "mixnet": {
         "samples": [
-          703,
-          635,
-          837,
-          761,
-          1071
+          599,
+          566,
+          674,
+          993,
+          502
         ],
-        "median": 761
+        "median": 599
       },
       "direct": {
         "samples": [
           8,
           10,
-          9,
-          8,
-          8
+          7,
+          7,
+          7
         ],
-        "median": 8
+        "median": 7
       }
     }
   },
   "live": {
     "mainChainId": "0x38",
-    "mainBlock": "0x8772b7c",
+    "mainBlock": "0x8773ebf",
     "testChainId": "0x61",
-    "testBlock": "0x9026c1b"
+    "testBlock": "0x9027f49"
   }
 }

@@ -1,23 +1,29 @@
 import type { Metadata } from "next";
-import { IBM_Plex_Mono, IBM_Plex_Sans } from "next/font/google";
+import { JetBrains_Mono, Mona_Sans, Schibsted_Grotesk } from "next/font/google";
 import "./globals.css";
 
-const plexSans = IBM_Plex_Sans({
-  variable: "--font-plex-sans",
+const schibsted = Schibsted_Grotesk({
+  variable: "--font-display",
   subsets: ["latin"],
   weight: ["400", "500", "600"],
 });
 
-const plexMono = IBM_Plex_Mono({
-  variable: "--font-plex-mono",
+const mona = Mona_Sans({
+  variable: "--font-body",
+  subsets: ["latin"],
+  weight: ["400", "500", "600"],
+});
+
+const jetbrains = JetBrains_Mono({
+  variable: "--font-mono",
   subsets: ["latin"],
   weight: ["400", "500"],
 });
 
 export const metadata: Metadata = {
-  title: "Faraday — Fail-closed Nym mixnet RPC shield for BNB Chain",
+  title: "Faraday — Use BNB Chain without being seen",
   description:
-    "Fail-closed Nym mixnet RPC shield for BNB Chain — zero direct RPC leaks, verifiable metadata X-Ray, and automated routing reports.",
+    "Faraday sends your wallet's requests through a private network, so the services you use never see where you are or which wallets belong together.",
   icons: { icon: "/favicon.svg" },
 };
 
@@ -25,7 +31,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
     <html
       lang="en"
-      className={`${plexSans.variable} ${plexMono.variable} h-full antialiased`}
+      className={`${schibsted.variable} ${mona.variable} ${jetbrains.variable} h-full antialiased`}
     >
       <body className="min-h-full">{children}</body>
     </html>

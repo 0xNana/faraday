@@ -9,7 +9,7 @@ import {
   type Hex,
 } from "viem";
 import { bsc, bscTestnet } from "viem/chains";
-import { NETWORKS, RPC_TIMEOUT_MS, type NetworkId } from "./constants";
+import { NETWORKS, QUOTE_TOKENS, RPC_TIMEOUT_MS, type NetworkId } from "./constants";
 import { shieldedFetch } from "./tunnel";
 
 export type JsonRpcSuccess<T = unknown> = {
@@ -72,6 +72,12 @@ const ERC20_ABI = parseAbi([
 
 const FACTORY_ABI = parseAbi([
   "function allPairsLength() view returns (uint256)",
+  "function getPair(address tokenA, address tokenB) view returns (address)",
+]);
+
+const PAIR_ABI = parseAbi([
+  "function token0() view returns (address)",
+  "function getReserves() view returns (uint112 reserve0, uint112 reserve1, uint32 blockTimestampLast)",
 ]);
 
 const ROUTER_ABI = parseAbi([
@@ -165,6 +171,57 @@ export async function readPancake(networkId: NetworkId) {
     allPairsLength,
     factory,
     weth,
+    ms: Math.round(performance.now() - started),
+  };
+}
+
+export async function readPancakeMarket(networkId: NetworkId) {
+  const client = createShieldedClient(networkId);
+  const network = NETWORKS[networkId];
+  const quote = QUOTE_TOKENS[networkId];
+  const started = performance.now();
+  const pair = await client.readContract({
+    address: network.pancakeFactory,
+    abi: FACTORY_ABI,
+    functionName: "getPair",
+    args: [network.wbnb, quote.address],
+  });
+  if (pair === "0x0000000000000000000000000000000000000000") {
+    throw new Error(`No PancakeSwap V2 WBNB/${quote.symbol} pair on this network`);
+  }
+  const [token0, reserves, wbnbDecimals, quoteDecimals] = await Promise.all([
+    client.readContract({ address: pair, abi: PAIR_ABI, functionName: "token0" }),
+    client.readContract({ address: pair, abi: PAIR_ABI, functionName: "getReserves" }),
+    client.readContract({
+      address: network.wbnb,
+      abi: ERC20_ABI,
+      functionName: "decimals",
+    }),
+    client.readContract({
+      address: quote.address,
+      abi: ERC20_ABI,
+      functionName: "decimals",
+    }),
+  ]);
+  const wbnbIsToken0 = token0.toLowerCase() === network.wbnb.toLowerCase();
+  const wbnbReserve = wbnbIsToken0 ? reserves[0] : reserves[1];
+  const quoteReserve = wbnbIsToken0 ? reserves[1] : reserves[0];
+  const impliedPrice =
+    wbnbReserve === 0n
+      ? null
+      : Number(
+          (quoteReserve * 10n ** BigInt(wbnbDecimals) * 100_000_000n) /
+            (wbnbReserve * 10n ** BigInt(quoteDecimals)),
+        ) / 100_000_000;
+  return {
+    pair,
+    quoteSymbol: quote.symbol,
+    quoteAddress: quote.address,
+    wbnbReserve,
+    quoteReserve,
+    wbnbDecimals,
+    quoteDecimals,
+    impliedPrice,
     ms: Math.round(performance.now() - started),
   };
 }

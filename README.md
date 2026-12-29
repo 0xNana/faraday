@@ -1,8 +1,10 @@
 # Faraday
 
-Fail-closed Nym mixnet RPC shield for BNB Chain — zero direct RPC leaks, verifiable metadata X-Ray, and automated routing reports.
+Use BNB Chain without being seen.
 
-Faraday is a browser-native console for wallets, dApps, and agents. Every BNB Chain RPC call it issues for chain state, wallet telemetry, contract reads, and signed testnet broadcast travels through `@nymproject/mix-fetch@3.1.2`. The official BNB RPC hosts are omitted from the Content Security Policy, so the browser itself blocks a direct clearnet RPC call.
+Faraday sends a wallet's requests through a private network, so the services you use never see where you are or which wallets belong together. The landing page is `/`. The shielded terminal is `/terminal`. Every BNB Chain request for chain state, wallet lookup, market reads, and signed testnet broadcast travels through `@nymproject/mix-fetch@3.1.2`. If the private route is unavailable, Faraday stops. It never falls back to exposing you.
+
+The official BNB RPC hosts are omitted from the Content Security Policy, so the browser itself blocks a direct clearnet RPC call.
 
 Faraday hides the operator IP from the RPC provider. It does not hide on-chain addresses, amounts, or query contents.
 
@@ -60,12 +62,12 @@ From the committed Node routing report (`npm run routing-report`, redacted):
 
 | Check | Result |
 | --- | --- |
-| Tunnel setup | 7339 ms |
+| Tunnel setup | 4914 ms |
 | Source IP | Mixnet and direct IPs differ (PASS) |
 | Bypass probe | Shielded flows opened no unexpected sockets; the detector saw the intentional direct RPC (PASS) |
-| `eth_blockNumber` median | mixnet 770 ms / direct 8 ms |
-| `eth_gasPrice` median | mixnet 1486 ms / direct 9 ms |
-| WBNB `totalSupply` median | mixnet 761 ms / direct 8 ms |
+| `eth_blockNumber` median | mixnet 352 ms / direct 7 ms |
+| `eth_gasPrice` median | mixnet 535 ms / direct 9 ms |
+| WBNB `totalSupply` median | mixnet 599 ms / direct 7 ms |
 
 Browser verification on the same integration: tunnel shielded, distinct direct and exit IPs, live testnet and mainnet block reads, WBNB and PancakeSwap reads, and **Simulate Accidental RPC Leak** blocked by both the leak guard and CSP.
 
@@ -79,14 +81,14 @@ npm run build
 npm start
 ```
 
-Open `http://127.0.0.1:3000`.
+Open `http://127.0.0.1:3000` for the product page, then launch the terminal at `/terminal`.
 
 1. Engage the shield and wait for **Shielded**.
 2. Compare direct vs exit IP. The two addresses must differ.
-3. Run the BNB reads on testnet and mainnet.
-4. Create a testnet burner, fund it from the [BNB testnet faucet](https://www.bnbchain.org/en/testnet-faucet), then sign and broadcast. Public faucets may require a captcha or wallet connect. An unfunded burner still proves the mixnet broadcast path: the node returns insufficient funds over `mixFetch`. A funded burner returns a tx hash and BscScan link.
-5. Run **Simulate Accidental RPC Leak** and confirm both controls block it.
-6. Run the verification suite and export the four-section routing report.
+3. Read the chain head, look up a wallet, and read WBNB plus PancakeSwap V2 reserves on testnet and mainnet.
+4. Generate a testnet burner, fund it from the [BNB testnet faucet](https://www.bnbchain.org/en/testnet-faucet), then sign and broadcast. Public faucets may require a captcha or wallet connect. An unfunded burner still proves the mixnet broadcast path. A funded burner returns a tx hash and BscScan link.
+5. Run **Test Rogue RPC Leak** and confirm both the leak guard and CSP block it.
+6. Run the privacy audit and export the four-section routing report.
 
 Headless report:
 

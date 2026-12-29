@@ -1,17 +1,17 @@
 # Routing Report: Faraday
 
-Node 22.24.0. Tunnel ready after 7339 ms.
-Generated: 2026-12-28T17:56:54.084Z
+Node 22.24.0. Tunnel ready after 4914 ms.
+Generated: 2026-12-28T18:33:25.894Z
 Packages: `@nymproject/mix-fetch@3.1.2`
 Cover traffic: Default Poisson cover traffic ON (disableCoverTraffic and disablePoissonTraffic were not set).
 Share-safe export: the direct client IP is replaced with RFC 5737 documentation address 203.0.113.7. The mixnet exit IP is replaced with 198.51.100.24. Live measurement confirmed the two addresses differ.
 
 Live BNB Chain reads over the mixnet:
-- Mainnet chainId 0x38, block 0x8772b7c, gasPrice 0x2faf080
-- Testnet chainId 0x61, block 0x9026c1b
-- Mainnet WBNB totalSupply 0x00000000000000000000000000000000000000000001416d94c1ec888bde24a0
-- Testnet WBNB totalSupply 0x000000000000000000000000000000000000000000003ae338fa49da9a570226
-- PancakeSwap V2 factory allPairsLength 0x00000000000000000000000000000000000000000000000000000000003efec7
+- Mainnet chainId 0x38, block 0x8773ebf, gasPrice 0x2faf080
+- Testnet chainId 0x61, block 0x9027f49
+- Mainnet WBNB totalSupply 0x00000000000000000000000000000000000000000001417fa47b7b23d71d1937
+- Testnet WBNB totalSupply 0x000000000000000000000000000000000000000000003ae339005e7c92ca0a45
+- PancakeSwap V2 factory allPairsLength 0x00000000000000000000000000000000000000000000000000000000003effc0
 - eth_getBalance(zero address) 0x15043a243a0fc25a7186
 
 ## 1. Outbound flows
@@ -49,7 +49,7 @@ Mechanism: Node.js `net.client.socket` diagnostics channel, subscribed before `s
 | Host | Connections |
 | --- | --- |
 | validator.nymtech.net:443 (setup) | 3 |
-| nym-exit.node4.vinlexnodes.xyz:9001 (setup) | 2 |
+| node-22.privacymeow.fyi:9001 (setup) | 2 |
 | bsc-dataseed.bnbchain.org:443 (bypass-probe) | 1 |
 | api.ipify.org:443 (baseline) | 1 |
 | bsc-dataseed.bnbchain.org:443 (baseline) | 1 |
@@ -63,17 +63,17 @@ Limits: the check sees new TCP connections only; reused sockets, UDP, OS DNS, an
 
 ## 4. Latency
 
-Tunnel setup time: 7339 ms
+Tunnel setup time: 4914 ms
 
 Medians of 5 warm raw requests. Mixnet samples call mixFetch directly.
 
 | Flow | Mixnet ms | Direct ms | Overhead ms |
 | --- | --- | --- | --- |
-| eth_blockNumber | 770 | 8 | 762 |
-| eth_gasPrice | 1486 | 9 | 1477 |
-| WBNB totalSupply eth_call | 761 | 8 | 753 |
+| eth_blockNumber | 352 | 7 | 345 |
+| eth_gasPrice | 535 | 9 | 526 |
+| WBNB totalSupply eth_call | 599 | 7 | 592 |
 
 Samples:
-- eth_blockNumber mixnet 757, 728, 770, 2816, 855 / direct 8, 7, 8, 7, 8
-- eth_gasPrice mixnet 992, 1486, 3170, 816, 5740 / direct 9, 9, 13, 8, 8
-- WBNB totalSupply mixnet 703, 635, 837, 761, 1071 / direct 8, 10, 9, 8, 8
+- eth_blockNumber mixnet 633, 352, 352, 332, 451 / direct 7, 8, 12, 6, 6
+- eth_gasPrice mixnet 425, 535, 619, 557, 418 / direct 13, 14, 8, 9, 8
+- WBNB totalSupply mixnet 599, 566, 674, 993, 502 / direct 8, 10, 7, 7, 7

@@ -1,5 +1,5 @@
-import { FaradayConsole } from "@/components/FaradayConsole";
+import { LandingPage } from "@/components/landing/LandingPage";
 
 export default function Home() {
-  return <FaradayConsole />;
+  return <LandingPage />;
 }

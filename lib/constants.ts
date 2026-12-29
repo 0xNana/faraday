@@ -105,6 +105,23 @@ export const NETWORKS: Record<NetworkId, NetworkConfig> = {
 export const WELL_KNOWN_BALANCE_ADDRESS =
   "0x0000000000000000000000000000000000000000" as const;
 
+export const SAMPLE_LOOKUP_ADDRESS =
+  "0xF977814e90dA44bFA03b6295A0616a897441aceC" as const;
+
+export const QUOTE_TOKENS: Record<
+  NetworkId,
+  { address: `0x${string}`; symbol: string }
+> = {
+  56: {
+    address: "0x55d398326f99059fF775485246999027B3197955",
+    symbol: "USDT",
+  },
+  97: {
+    address: "0x337610d27c682E347C9cD60BD4b3b107C9d34dDd",
+    symbol: "USDT",
+  },
+};
+
 export function explorerTxUrl(networkId: NetworkId, hash: string): string {
   return `${NETWORKS[networkId].explorer}/tx/${hash}`;
 }
