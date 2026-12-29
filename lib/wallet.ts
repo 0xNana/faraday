@@ -12,13 +12,12 @@ import type { NetworkId } from "./constants";
 export type InjectedEthereum = {
   request: (args: { method: string; params?: unknown[] }) => Promise<unknown>;
   on?: (event: string, handler: (...args: unknown[]) => void) => void;
+  isMetaMask?: boolean;
+  isRabby?: boolean;
+  isCoinbaseWallet?: boolean;
+  providers?: InjectedEthereum[];
 };
 
-declare global {
-  interface Window {
-    ethereum?: InjectedEthereum;
-  }
-}
 
 export type BurnerWallet = {
   privateKey: Hex;
@@ -51,6 +50,7 @@ export async function readInjectedChainId(): Promise<number | null> {
 export async function signTransferLocally(options: {
   networkId: NetworkId;
   privateKey?: Hex;
+  provider?: InjectedEthereum;
   from: Address;
   to: Address;
   value: bigint;
@@ -74,12 +74,13 @@ export async function signTransferLocally(options: {
     return account.signTransaction(tx);
   }
 
-  if (!window.ethereum) {
+  const provider = options.provider ?? window.ethereum;
+  if (!provider) {
     throw new Error("No wallet available to sign");
   }
 
   try {
-    const signed = (await window.ethereum.request({
+    const signed = (await provider.request({
       method: "eth_signTransaction",
       params: [
         {
@@ -103,7 +104,7 @@ export async function signTransferLocally(options: {
   const client = createWalletClient({
     account: options.from,
     chain,
-    transport: custom(window.ethereum),
+    transport: custom(provider),
   });
 
   try {

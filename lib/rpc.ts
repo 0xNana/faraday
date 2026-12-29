@@ -292,6 +292,104 @@ export async function estimateAndBroadcast(options: {
   };
 }
 
+export type RecentTransfer = {
+  hash: string;
+  direction: "in" | "out";
+  amount: string;
+  blockNumber: string;
+};
+
+export async function readRecentActivity(networkId: NetworkId, address: Address) {
+  const client = createShieldedClient(networkId);
+  const started = performance.now();
+  const latest = await client.getBlockNumber();
+  const window = 400n;
+  const fromBlock = latest > window ? latest - window : 0n;
+  const padded = `0x${address.slice(2).toLowerCase().padStart(64, "0")}` as Hex;
+  const transfer =
+    "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef" as Hex;
+  const wbnb = NETWORKS[networkId].wbnb;
+  try {
+    const rpcUrl = NETWORKS[networkId].rpcUrl;
+    const range = {
+      address: wbnb,
+      fromBlock: `0x${fromBlock.toString(16)}`,
+      toBlock: `0x${latest.toString(16)}`,
+    };
+    const [outgoing, incoming, decimals] = await Promise.all([
+      rawRpc<Array<{ data: Hex; transactionHash: Hex; blockNumber: Hex }>>(rpcUrl, "eth_getLogs", [
+        { ...range, topics: [transfer, padded] },
+      ]).then((result) => result.result),
+      rawRpc<Array<{ data: Hex; transactionHash: Hex; blockNumber: Hex }>>(rpcUrl, "eth_getLogs", [
+        { ...range, topics: [transfer, null, padded] },
+      ]).then((result) => result.result),
+      client.readContract({
+        address: wbnb,
+        abi: ERC20_ABI,
+        functionName: "decimals",
+      }),
+    ]);
+    const rows = [
+      ...outgoing.map((log) => ({ log, direction: "out" as const })),
+      ...incoming.map((log) => ({ log, direction: "in" as const })),
+    ]
+      .sort((a, b) => Number(BigInt(b.log.blockNumber) - BigInt(a.log.blockNumber)))
+      .slice(0, 8)
+      .map(({ log, direction }) => {
+        const raw = log.data && log.data !== "0x" ? BigInt(log.data) : 0n;
+        const base = 10n ** BigInt(decimals);
+        const whole = raw / base;
+        const frac = (raw % base).toString().padStart(Number(decimals), "0").slice(0, 4);
+        return {
+          hash: log.transactionHash ?? "",
+          direction,
+          amount: `${whole.toString()}.${frac} WBNB`,
+          blockNumber: BigInt(log.blockNumber).toString(),
+        } satisfies RecentTransfer;
+      });
+    return {
+      rows,
+      fromBlock: fromBlock.toString(),
+      toBlock: latest.toString(),
+      unavailable: false,
+      ms: Math.round(performance.now() - started),
+    };
+  } catch {
+    return {
+      rows: [] as RecentTransfer[],
+      fromBlock: fromBlock.toString(),
+      toBlock: latest.toString(),
+      unavailable: true,
+      ms: Math.round(performance.now() - started),
+    };
+  }
+}
+
+export async function estimateTransfer(options: {
+  networkId: NetworkId;
+  from: Address;
+  to: Address;
+  value: bigint;
+}) {
+  const network = NETWORKS[options.networkId];
+  const [prepared, gasHex] = await Promise.all([
+    prepareTransfer(options.networkId, options.from),
+    rawRpc<Hex>(network.rpcUrl, "eth_estimateGas", [
+      {
+        from: options.from,
+        to: options.to,
+        value: `0x${options.value.toString(16)}`,
+      },
+    ]).then((result) => result.result),
+  ]);
+  const gas = BigInt(gasHex);
+  return {
+    ...prepared,
+    gas,
+    fee: gas * prepared.gasPrice,
+  };
+}
+
 export async function prepareTransfer(networkId: NetworkId, from: Address) {
   const network = NETWORKS[networkId];
   const [nonceHex, gasPriceHex, chainIdHex] = await Promise.all([

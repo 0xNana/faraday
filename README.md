@@ -2,7 +2,7 @@
 
 Use BNB Chain without being seen.
 
-Faraday sends a wallet's requests through a private network, so the services you use never see where you are or which wallets belong together. The landing page is `/`. The shielded terminal is `/terminal`. Every BNB Chain request for chain state, wallet lookup, market reads, and signed testnet broadcast travels through `@nymproject/mix-fetch@3.1.2`. If the private route is unavailable, Faraday stops. It never falls back to exposing you.
+Faraday sends a wallet's requests through a private network, so the services you use never see where you are or which wallets belong together. The landing page is `/`. The shielded terminal is `/terminal`. Product docs are under `/docs`. Every BNB Chain request for chain state, wallet lookup, market reads, and signed broadcast travels through `@nymproject/mix-fetch@3.1.2`. Wagmi reads use a custom transport backed by the same mixnet fetch. If the private route is unavailable, Faraday stops. It never falls back to exposing you.
 
 The official BNB RPC hosts are omitted from the Content Security Policy, so the browser itself blocks a direct clearnet RPC call.
 
@@ -24,6 +24,7 @@ Browser
 
 - One memoized `setupMixTunnel()` per page load. After disconnect, reload to rebuild the tunnel.
 - `viem` uses `http(rpcUrl, { fetchFn: mixFetch, timeout: 60_000 })` with `bsc` and `bscTestnet`.
+- Wagmi uses a custom transport whose `request` calls the same mixnet JSON-RPC helper. RainbowKit lists injected browser wallets only. WalletConnect is not registered.
 - Latency samples are raw `mixFetch` JSON-RPC posts, not cached viem reads.
 - Cover traffic and Poisson traffic stay at SDK defaults.
 - No COOP/COEP headers are required.
@@ -83,12 +84,13 @@ npm start
 
 Open `http://127.0.0.1:3000` for the product page, then launch the terminal at `/terminal`.
 
-1. Engage the shield and wait for **Shielded**.
-2. Compare direct vs exit IP. The two addresses must differ.
-3. Read the chain head, look up a wallet, and read WBNB plus PancakeSwap V2 reserves on testnet and mainnet.
-4. Generate a testnet burner, fund it from the [BNB testnet faucet](https://www.bnbchain.org/en/testnet-faucet), then sign and broadcast. Public faucets may require a captcha or wallet connect. An unfunded burner still proves the mixnet broadcast path. A funded burner returns a tx hash and BscScan link.
-5. Run **Test Rogue RPC Leak** and confirm both the leak guard and CSP block it.
-6. Run the privacy audit and export the four-section routing report.
+1. Turn on the shield and wait for **Shielded**.
+2. Connect a browser wallet, or use a temporary testnet wallet.
+3. Compare direct vs exit IP. The two addresses must differ.
+4. Open Explore. The connected wallet balance, recent WBNB activity, and market cards load through the private route.
+5. On Broadcast, review a send, sign locally, and broadcast through the mixnet. Fund a testnet wallet from the [BNB testnet faucet](https://www.bnbchain.org/en/testnet-faucet) if needed. An unfunded wallet still shows the balance check. A funded wallet returns a tx hash and BscScan link.
+6. Run **Test the shield** and confirm both the leak guard and CSP block a direct RPC call.
+7. Run the privacy audit and export the routing report.
 
 Headless report:
 
@@ -109,17 +111,6 @@ script-src ... 'wasm-unsafe-eval'
 ```
 
 Deploy with the default Next.js build (`npm run build`). No extra Vercel headers file is required.
-
-## Nym track mapping
-
-| Criterion | Weight | Evidence |
-| --- | --- | --- |
-| Network-flow coverage | 30% | RPC and mixnet echo on `mixFetch`; every clearnet exception justified. |
-| Routing report | 25% | Four sections: flows, source IP, bypass check, latency with tunnel setup on its own line. |
-| End-to-end BNB Chain | 25% | Live mainnet and testnet reads over the mixnet, plus testnet raw broadcast. |
-| BNB stack | 20% | Official RPCs, `viem`, WBNB, PancakeSwap V2, BscScan links. |
-
-Out of scope: grid trading, MEV-sensitive swaps, bulk uploads, B402 merchant traffic, and on-chain mixers.
 
 ## Limits
 

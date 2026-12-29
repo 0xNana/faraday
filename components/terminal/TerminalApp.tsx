@@ -1,8 +1,9 @@
 "use client";
 
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
-import { isAddress, type Hex } from "viem";
+import { isAddress, parseEther, type Address, type Hex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
+import { useAccount, useChainId } from "wagmi";
 import {
   LATENCY_ITERATIONS,
   NETWORKS,
@@ -28,14 +29,16 @@ import {
   type LatencyRow,
 } from "@/lib/report";
 import {
-  prepareTransfer,
+  estimateTransfer,
   rawRpc,
   readChainHead,
   readPancake,
   readPancakeMarket,
+  readRecentActivity,
   readWalletTelemetry,
   readWbnb,
   waitForReceipt,
+  type RecentTransfer,
 } from "@/lib/rpc";
 import { formatMs, formatWei, median } from "@/lib/stats";
 import {
@@ -46,7 +49,12 @@ import {
   shieldedFetch,
   type TunnelUiState,
 } from "@/lib/tunnel";
-import { createBurnerWallet, signTransferLocally, type BurnerWallet } from "@/lib/wallet";
+import {
+  createBurnerWallet,
+  signTransferLocally,
+  type BurnerWallet,
+  type InjectedEthereum,
+} from "@/lib/wallet";
 import { documentationIp, maskAddress } from "@/lib/redact";
 import {
   BrandLockup,
@@ -60,6 +68,12 @@ import {
   StatusPill,
   Toggle,
 } from "@/components/ui/Controls";
+import { SiteFooter } from "@/components/SiteFooter";
+import {
+  ConnectWalletButton,
+  WalletPill,
+  WrongNetworkBanner,
+} from "@/components/wallet/WalletControls";
 
 installLeakGuard();
 
@@ -74,6 +88,7 @@ type HeadRead = {
 
 type WalletRead = {
   address: string;
+  rawAddress: string;
   balance: string;
   nonce: number;
   wbnb: string;
@@ -91,12 +106,24 @@ type MarketRead = {
   ms: number;
 };
 
-type BroadcastView = {
+type Review = {
+  to: Address;
+  amount: string;
+  value: bigint;
+  gas: string;
+  fee: string;
+  nonce: number;
+};
+
+type Confirmation = {
   title: string;
   detail: string;
   hash?: string;
   href?: string;
+  proof?: string;
 };
+
+type Toast = { id: number; message: string };
 
 function subscribeHydration() {
   return () => {};
@@ -109,6 +136,8 @@ function eventLabel(event: TrafficEvent) {
 }
 
 export function TerminalApp() {
+  const { address: connectedAddress, connector, isConnected } = useAccount();
+  const walletChainId = useChainId();
   const [view, setView] = useState<ViewId>("shield");
   const [networkId, setNetworkId] = useState<NetworkId>(97);
   const [tunnelState, setTunnelState] = useState<TunnelUiState>("disconnected");
@@ -125,15 +154,27 @@ export function TerminalApp() {
   const [lookup, setLookup] = useState("");
   const [head, setHead] = useState<HeadRead | null>(null);
   const [walletRead, setWalletRead] = useState<WalletRead | null>(null);
+  const [lookupRead, setLookupRead] = useState<WalletRead | null>(null);
   const [marketRead, setMarketRead] = useState<MarketRead | null>(null);
+  const [activity, setActivity] = useState<RecentTransfer[] | null>(null);
+  const [activityNote, setActivityNote] = useState<string | null>(null);
   const [burner, setBurner] = useState<BurnerWallet | null>(null);
+  const [burnerActive, setBurnerActive] = useState(false);
   const [importKey, setImportKey] = useState("");
-  const [broadcast, setBroadcast] = useState<BroadcastView | null>(null);
+  const [sendTo, setSendTo] = useState("");
+  const [sendAmount, setSendAmount] = useState("");
+  const [review, setReview] = useState<Review | null>(null);
+  const [confirmation, setConfirmation] = useState<Confirmation | null>(null);
   const [latency, setLatency] = useState<LatencyRow[]>([]);
   const [reportMd, setReportMd] = useState("");
+  const [toasts, setToasts] = useState<Toast[]>([]);
   const hydrated = useSyncExternalStore(subscribeHydration, () => true, () => false);
 
   const network = NETWORKS[networkId];
+  const activeAddress = (burnerActive ? burner?.address : connectedAddress) as Address | undefined;
+  const shieldReady = tunnelState === "shielded";
+  const walletReady = Boolean(activeAddress);
+  const wrongNetwork = Boolean(isConnected && !burnerActive && walletChainId !== networkId);
 
   useEffect(() => subscribeTraffic(() => setLedger(getTrafficHistory())), []);
 
@@ -158,12 +199,13 @@ export function TerminalApp() {
         "Cover traffic and Poisson traffic stay at SDK defaults.",
         "Latency mixnet samples are raw mixFetch JSON-RPC posts.",
         "Direct BNB RPC latency is measured by the same-origin baseline route because CSP omits the RPC hosts.",
+        "Wallet chain reads use a wagmi transport backed by the same mixnet fetch.",
       ],
-      walletAddress: burner?.address ?? null,
+      walletAddress: activeAddress ?? null,
       shareSafe: redactIps,
       liveLedgerSummary: `${ledger.length} page-context requests classified`,
     }),
-    [hydrated, network.name, setupMs, mixnetEcho, directEcho, bypass, latency, burner, redactIps, ledger.length],
+    [hydrated, network.name, setupMs, mixnetEcho, directEcho, bypass, latency, activeAddress, redactIps, ledger.length],
   );
 
   const reportPreview = !hydrated
@@ -174,13 +216,23 @@ export function TerminalApp() {
     Boolean(directEcho && mixnetEcho && directEcho.ip !== mixnetEcho.ip) &&
     Boolean(bypass?.leakGuardBlocked && bypass?.cspBlocked);
 
+  function toast(message: string) {
+    const id = Date.now() + Math.floor(Math.random() * 1000);
+    setToasts((current) => [...current, { id, message }]);
+    window.setTimeout(() => {
+      setToasts((current) => current.filter((item) => item.id !== id));
+    }, 3200);
+  }
+
   async function run(label: string, work: () => Promise<void>) {
     setBusy(label);
     setError(null);
     try {
       await work();
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      const message = err instanceof Error ? err.message : String(err);
+      setError(message);
+      toast(message);
     } finally {
       setBusy(null);
     }
@@ -192,6 +244,7 @@ export function TerminalApp() {
       const ms = await ensureTunnel();
       setSetupMs(ms);
       setTunnelState("shielded");
+      toast("Shield is on. BNB Chain will see the exit, not you.");
     });
     if (isTunnelSpent()) setTunnelState("spent");
     else if (!getSetupMs()) setTunnelState("failed");
@@ -251,19 +304,79 @@ export function TerminalApp() {
     return proof;
   }
 
-  async function readHead() {
-    await run("Reading the latest block privately", async () => {
-      const result = await readChainHead(networkId);
-      setTunnelState("shielded");
-      setSetupMs(getSetupMs());
-      setHead({
-        chainId: result.chainId,
-        blockNumber: result.blockNumber.toString(),
-        gasGwei: `${(Number(result.gasPrice) / 1e9).toFixed(2)} gwei`,
-        ms: result.ms,
-      });
+  async function loadExplore(address: Address) {
+    const [telemetry, wbnb, recent, chain, market, pancake, supply] = await Promise.all([
+      readWalletTelemetry(networkId, address),
+      readWbnb(networkId, address),
+      readRecentActivity(networkId, address),
+      readChainHead(networkId),
+      readPancakeMarket(networkId),
+      readPancake(networkId),
+      readWbnb(networkId),
+    ]);
+    setTunnelState("shielded");
+    setSetupMs(getSetupMs());
+    setHead({
+      chainId: chain.chainId,
+      blockNumber: chain.blockNumber.toString(),
+      gasGwei: `${(Number(chain.gasPrice) / 1e9).toFixed(2)} gwei`,
+      ms: chain.ms,
+    });
+    setWalletRead({
+      address: redactIps ? maskAddress(address) : address,
+      rawAddress: address,
+      balance: `${formatWei(telemetry.balance)} ${network.nativeSymbol}`,
+      nonce: telemetry.nonce,
+      wbnb: wbnb.balance == null ? "Unavailable" : formatWei(wbnb.balance, wbnb.decimals),
+      ms: Math.max(telemetry.ms, wbnb.ms),
+    });
+    setActivity(recent.rows);
+    setActivityNote(
+      recent.unavailable
+        ? "Recent WBNB transfers could not be read from this RPC."
+        : recent.rows.length === 0
+          ? `No WBNB transfers in blocks ${recent.fromBlock}–${recent.toBlock}.`
+          : `WBNB transfers in blocks ${recent.fromBlock}–${recent.toBlock}.`,
+    );
+    setMarketRead({
+      supply: formatWei(supply.totalSupply, supply.decimals),
+      pair: redactIps ? maskAddress(market.pair) : market.pair,
+      wbnbReserve: formatWei(market.wbnbReserve, market.wbnbDecimals),
+      quoteReserve: formatWei(market.quoteReserve, market.quoteDecimals),
+      quoteSymbol: market.quoteSymbol,
+      impliedPrice:
+        market.impliedPrice == null
+          ? "Unavailable"
+          : `${market.impliedPrice.toFixed(4)} ${market.quoteSymbol}`,
+      pairs: pancake.allPairsLength.toString(),
+      ms: Math.max(supply.ms, pancake.ms, market.ms),
     });
   }
+
+  async function refreshExplore() {
+    if (!activeAddress) return;
+    await run("Reading your wallet privately", async () => {
+      await loadExplore(activeAddress);
+      toast("Wallet read through the private route.");
+    });
+  }
+
+  useEffect(() => {
+    if (view !== "explorer" || !shieldReady || !activeAddress || wrongNetwork) return;
+    let cancelled = false;
+    void (async () => {
+      try {
+        await loadExplore(activeAddress);
+      } catch (err) {
+        if (!cancelled) setError(err instanceof Error ? err.message : String(err));
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+    // loadExplore closes over the current network and redaction setting.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [view, shieldReady, activeAddress, networkId, wrongNetwork, redactIps]);
 
   async function lookupWallet(address = lookup) {
     await run("Looking up the wallet privately", async () => {
@@ -274,8 +387,9 @@ export function TerminalApp() {
       ]);
       setTunnelState("shielded");
       setSetupMs(getSetupMs());
-      setWalletRead({
+      setLookupRead({
         address: redactIps ? maskAddress(address) : address,
+        rawAddress: address,
         balance: `${formatWei(telemetry.balance)} ${network.nativeSymbol}`,
         nonce: telemetry.nonce,
         wbnb: wbnb.balance == null ? "Unavailable" : formatWei(wbnb.balance, wbnb.decimals),
@@ -284,36 +398,14 @@ export function TerminalApp() {
     });
   }
 
-  async function readMarket() {
-    await run("Reading the market privately", async () => {
-      const [wbnb, pancake, market] = await Promise.all([
-        readWbnb(networkId),
-        readPancake(networkId),
-        readPancakeMarket(networkId),
-      ]);
-      setTunnelState("shielded");
-      setSetupMs(getSetupMs());
-      setMarketRead({
-        supply: formatWei(wbnb.totalSupply, wbnb.decimals),
-        pair: redactIps ? maskAddress(market.pair) : market.pair,
-        wbnbReserve: formatWei(market.wbnbReserve, market.wbnbDecimals),
-        quoteReserve: formatWei(market.quoteReserve, market.quoteDecimals),
-        quoteSymbol: market.quoteSymbol,
-        impliedPrice:
-          market.impliedPrice == null
-            ? "Unavailable"
-            : `${market.impliedPrice.toFixed(4)} ${market.quoteSymbol}`,
-        pairs: pancake.allPairsLength.toString(),
-        ms: Math.max(wbnb.ms, pancake.ms, market.ms),
-      });
-    });
-  }
-
-  function generateBurner() {
-    const next = createBurnerWallet();
+  function startBurner() {
+    const next = burner ?? createBurnerWallet();
     setBurner(next);
-    setImportKey("");
-    setBroadcast(null);
+    setBurnerActive(true);
+    setNetworkId(97);
+    setConfirmation(null);
+    setReview(null);
+    toast("Temporary testnet wallet is ready.");
   }
 
   function importBurner() {
@@ -324,47 +416,92 @@ export function TerminalApp() {
     }
     const account = privateKeyToAccount(key);
     setBurner({ privateKey: key, address: account.address });
-    setBroadcast(null);
+    setBurnerActive(true);
+    setNetworkId(97);
+    setConfirmation(null);
+    toast("Test key imported. It stays in this page.");
   }
 
-  async function signAndBroadcast() {
-    await run("Signing here and sending privately", async () => {
-      if (networkId !== 97) throw new Error("Private sending is available on BNB Testnet.");
-      if (!burner) throw new Error("Create a test wallet first.");
-      const telemetry = await readWalletTelemetry(97, burner.address);
-      if (telemetry.balance === 0n) {
-        setBroadcast({
-          title: "This test wallet has no tBNB yet",
-          detail: "Fund it at the BNB testnet faucet, then send again.",
-          href: TESTNET_FAUCET_URL,
+  async function openReview() {
+    await run("Preparing the private send", async () => {
+      if (!activeAddress) throw new Error("Connect a wallet first.");
+      if (burnerActive && networkId !== 97) throw new Error("The temporary wallet sends on BNB Testnet.");
+      if (wrongNetwork) throw new Error("Switch the wallet to the selected BNB network.");
+      if (!isAddress(sendTo)) throw new Error("Enter a valid recipient address.");
+      let value: bigint;
+      try {
+        value = parseEther(sendAmount.trim());
+      } catch {
+        throw new Error("Enter an amount in BNB.");
+      }
+      if (value <= 0n) throw new Error("Enter an amount greater than zero.");
+      const telemetry = await readWalletTelemetry(networkId, activeAddress);
+      if (telemetry.balance < value) {
+        setConfirmation({
+          title: "This wallet does not have enough balance",
+          detail:
+            networkId === 97
+              ? "Fund the test wallet, then send again."
+              : "Add BNB to this wallet, then send again.",
+          href: networkId === 97 ? TESTNET_FAUCET_URL : undefined,
         });
         return;
       }
-      const prepared = await prepareTransfer(97, burner.address);
+      const estimate = await estimateTransfer({
+        networkId,
+        from: activeAddress,
+        to: sendTo,
+        value,
+      });
+      setReview({
+        to: sendTo,
+        amount: sendAmount.trim(),
+        value,
+        gas: estimate.gas.toString(),
+        fee: `${formatWei(estimate.fee)} ${network.nativeSymbol}`,
+        nonce: estimate.nonce,
+      });
+    });
+  }
+
+  async function confirmSend() {
+    if (!review || !activeAddress) return;
+    await run("Signing here and sending privately", async () => {
+      const prepared = await estimateTransfer({
+        networkId,
+        from: activeAddress,
+        to: review.to,
+        value: review.value,
+      });
+      let provider: InjectedEthereum | undefined;
+      if (!burnerActive && connector) {
+        provider = (await connector.getProvider()) as InjectedEthereum;
+      }
       const signed = await signTransferLocally({
-        networkId: 97,
-        privateKey: burner.privateKey,
-        from: burner.address,
-        to: burner.address,
-        value: 0n,
+        networkId,
+        privateKey: burnerActive ? burner?.privateKey : undefined,
+        provider,
+        from: activeAddress,
+        to: review.to,
+        value: review.value,
         nonce: prepared.nonce,
-        gas: 21000n,
+        gas: prepared.gas,
         gasPrice: prepared.gasPrice,
       });
-      setBroadcast({
-        title: "Signed in this browser",
-        detail: "The signed transaction is ready to leave through the private route.",
-      });
-      const hash = (await rawRpc<Hex>(NETWORKS[97].rpcUrl, "eth_sendRawTransaction", [signed])).result;
-      const receipt = await waitForReceipt(97, hash);
-      setBroadcast({
+      const hash = (await rawRpc<Hex>(network.rpcUrl, "eth_sendRawTransaction", [signed])).result;
+      const receipt = await waitForReceipt(networkId, hash);
+      const proof = `Sent privately via 3 hops. ${hash}`;
+      setReview(null);
+      setConfirmation({
         title: receipt ? "Transaction confirmed" : "Transaction sent",
         detail: receipt?.blockNumber
           ? `Included in block ${BigInt(receipt.blockNumber).toString()}.`
           : "Waiting for confirmation.",
         hash,
-        href: explorerTxUrl(97, hash),
+        href: explorerTxUrl(networkId, hash),
+        proof,
       });
+      toast("Sent privately via 3 hops.");
     });
   }
 
@@ -441,6 +578,7 @@ export function TerminalApp() {
           bypass: proof,
         }),
       );
+      toast("Every request stayed private.");
     });
   }
 
@@ -452,17 +590,26 @@ export function TerminalApp() {
       JSON.stringify(buildRoutingReportJson(reportInput), null, 2),
       "application/json",
     );
+    toast("Audit files downloaded.");
   }
 
   function changeNetwork(value: string) {
-    setNetworkId(value === "mainnet" ? 56 : 97);
+    const next = value === "mainnet" ? 56 : 97;
+    setNetworkId(next);
     setHead(null);
     setWalletRead(null);
+    setLookupRead(null);
     setMarketRead(null);
+    setActivity(null);
+    setReview(null);
   }
 
   const maxLatency = Math.max(1, ...latency.flatMap((row) => [row.mixnetMs, row.directMs]));
-  const shieldReady = tunnelState === "shielded";
+  const steps = [
+    { n: "1", label: "Turn on the shield", done: shieldReady },
+    { n: "2", label: "Connect wallet", done: walletReady },
+    { n: "3", label: "Explore or send privately", done: Boolean(walletRead || confirmation?.hash) },
+  ];
 
   return (
     <div className="app-shell">
@@ -480,6 +627,17 @@ export function TerminalApp() {
           />
           <StatusPill state={tunnelState} />
           <Toggle checked={redactIps} onChange={setRedactIps} label="Hide addresses" />
+          <WalletPill
+            redact={redactIps}
+            burnerAddress={burner?.address}
+            burnerActive={burnerActive}
+            onUseBurner={startBurner}
+            onDisconnectBurner={() => {
+              setBurnerActive(false);
+              toast("Temporary wallet disconnected.");
+            }}
+            onUseConnected={() => setBurnerActive(false)}
+          />
           {tunnelState === "shielded" ? (
             <Button variant="secondary" onClick={dropShield} disabled={!!busy}>
               Disconnect
@@ -516,12 +674,22 @@ export function TerminalApp() {
         </nav>
 
         <main className="stage">
+          <ol className="first-run" aria-label="First run">
+            {steps.map((step) => (
+              <li key={step.n} className={step.done ? "done" : undefined}>
+                <span>{step.done ? "Done" : step.n}</span>
+                {step.label}
+              </li>
+            ))}
+          </ol>
+
           {busy ? (
             <div className="busy-banner" role="status">
               {busy}
             </div>
           ) : null}
           {error ? <div className="error-banner">{error}</div> : null}
+          {!burnerActive ? <WrongNetworkBanner networkId={networkId} /> : null}
 
           {view === "shield" ? (
             <>
@@ -634,47 +802,120 @@ export function TerminalApp() {
 
           {view === "explorer" ? (
             <>
-              <Panel
-                title="Latest block"
-                action={
-                  <Button onClick={readHead} disabled={!!busy}>
-                    Read privately
-                  </Button>
-                }
-              >
-                {busy && !head ? <SkeletonBlock /> : null}
-                {head ? (
-                  <>
-                    <div className="stat-grid">
-                      <StatTile label="Block" value={head.blockNumber} />
-                      <StatTile label="Network" value={network.name} />
-                      <StatTile label="Fee" value={head.gasGwei} hint={formatMs(head.ms)} />
-                    </div>
-                    <div className="row" style={{ marginTop: 12 }}>
-                      <a
-                        className="text-link"
-                        href={`${network.explorer}/block/${head.blockNumber}`}
-                        target="_blank"
-                        rel="noreferrer"
-                      >
-                        Open block on BscScan
-                      </a>
-                    </div>
-                  </>
-                ) : (
+              {!shieldReady ? (
+                <Panel title="Explore">
                   <EmptyState
-                    title="No block read yet"
-                    body="Read the latest block through the private route. The service will not see your address."
+                    title="Turn on the shield first"
+                    body="Wallet reads travel through the private route. Faraday will not read the chain on the ordinary network."
                     action={
-                      <Button onClick={readHead} disabled={!!busy}>
-                        Read privately
+                      <Button onClick={engageShield} disabled={!!busy || tunnelState === "bootstrapping"}>
+                        Turn on shield
                       </Button>
                     }
                   />
-                )}
-              </Panel>
+                </Panel>
+              ) : !walletReady ? (
+                <Panel title="Explore">
+                  <EmptyState
+                    title="Connect a wallet"
+                    body="Explore centers on the wallet you connect. The balance and recent activity are read privately."
+                    action={<ConnectWalletButton />}
+                  />
+                  <div className="row" style={{ justifyContent: "center" }}>
+                    <button type="button" className="text-button" onClick={startBurner}>
+                      Use a temporary testnet wallet
+                    </button>
+                  </div>
+                </Panel>
+              ) : (
+                <Panel
+                  title="Your wallet"
+                  action={
+                    <Button variant="secondary" onClick={refreshExplore} disabled={!!busy || wrongNetwork}>
+                      Refresh
+                    </Button>
+                  }
+                >
+                  {busy && !walletRead ? <SkeletonBlock /> : null}
+                  {walletRead ? (
+                    <>
+                      <div className="wallet-hero">
+                        <div>
+                          <span>Connected wallet</span>
+                          <strong>{walletRead.address}</strong>
+                        </div>
+                        <div>
+                          <span>Balance</span>
+                          <strong>{walletRead.balance}</strong>
+                        </div>
+                      </div>
+                      <div className="stat-grid">
+                        <StatTile label="Transactions sent" value={String(walletRead.nonce)} />
+                        <StatTile label="WBNB" value={walletRead.wbnb} />
+                        <StatTile
+                          label="Latest block"
+                          value={head?.blockNumber ?? "Reading"}
+                          hint={head ? head.gasGwei : undefined}
+                        />
+                      </div>
+                    </>
+                  ) : (
+                    <EmptyState
+                      title="Reading your wallet"
+                      body="The private route is loading balance, recent activity, and the market."
+                    />
+                  )}
+                </Panel>
+              )}
 
-              <Panel title="Wallet lookup">
+              {walletRead ? (
+                <>
+                  <Panel title="Recent activity">
+                    {activity && activity.length > 0 ? (
+                      <div className="activity-list">
+                        {activity.map((row) => (
+                          <div className="activity-row" key={`${row.hash}-${row.direction}`}>
+                            <span className={`badge ${row.direction === "in" ? "ok" : "info"}`}>
+                              {row.direction === "in" ? "Received" : "Sent"}
+                            </span>
+                            <span>{row.amount}</span>
+                            <a className="text-link" href={explorerTxUrl(networkId, row.hash)} target="_blank" rel="noreferrer">
+                              Block {row.blockNumber}
+                            </a>
+                          </div>
+                        ))}
+                      </div>
+                    ) : (
+                      <EmptyState
+                        title={activityNote?.includes("could not") ? "Recent activity unavailable" : "No recent WBNB transfers"}
+                        body={activityNote ?? "Activity appears after the private read finishes."}
+                        action={
+                          <Button variant="secondary" onClick={() => setView("broadcast")}>
+                            Send privately
+                          </Button>
+                        }
+                      />
+                    )}
+                  </Panel>
+
+                  <Panel title="Token and market">
+                    {marketRead ? (
+                      <div className="stat-grid">
+                        <StatTile label="WBNB price" value={marketRead.impliedPrice} hint="From the WBNB and USDT reserves" />
+                        <StatTile label="Your WBNB" value={walletRead.wbnb} />
+                        <StatTile label="WBNB supply" value={marketRead.supply} />
+                        <StatTile label="WBNB reserve" value={marketRead.wbnbReserve} />
+                        <StatTile label={`${marketRead.quoteSymbol} reserve`} value={marketRead.quoteReserve} />
+                        <StatTile label="Pairs" value={marketRead.pairs} hint={formatMs(marketRead.ms)} />
+                      </div>
+                    ) : (
+                      <SkeletonBlock />
+                    )}
+                  </Panel>
+                </>
+              ) : null}
+
+              <Panel title="Look up another wallet">
                 <div className="field">
                   <label htmlFor="lookup">BNB address</label>
                   <input
@@ -686,12 +927,12 @@ export function TerminalApp() {
                   />
                 </div>
                 <div className="row" style={{ marginTop: 10 }}>
-                  <Button onClick={() => lookupWallet()} disabled={!!busy}>
+                  <Button onClick={() => lookupWallet()} disabled={!!busy || !shieldReady}>
                     Look up privately
                   </Button>
                   <Button
                     variant="secondary"
-                    disabled={!!busy}
+                    disabled={!!busy || !shieldReady}
                     onClick={() => {
                       setLookup(SAMPLE_LOOKUP_ADDRESS);
                       void lookupWallet(SAMPLE_LOOKUP_ADDRESS);
@@ -700,18 +941,13 @@ export function TerminalApp() {
                     Use sample address
                   </Button>
                 </div>
-                {walletRead ? (
+                {lookupRead ? (
                   <div className="stat-grid" style={{ marginTop: 14 }}>
-                    <StatTile label="Balance" value={walletRead.balance} />
-                    <StatTile label="Transactions" value={String(walletRead.nonce)} />
-                    <StatTile label="WBNB" value={walletRead.wbnb} hint={formatMs(walletRead.ms)} />
+                    <StatTile label="Address" value={lookupRead.address} />
+                    <StatTile label="Balance" value={lookupRead.balance} />
+                    <StatTile label="WBNB" value={lookupRead.wbnb} hint={formatMs(lookupRead.ms)} />
                   </div>
-                ) : (
-                  <EmptyState
-                    title="Look up a wallet"
-                    body="The request travels privately, so the service does not see where you are."
-                  />
-                )}
+                ) : null}
                 {isAddress(lookup) ? (
                   <div className="row" style={{ marginTop: 8 }}>
                     <CopyButton value={lookup} label="Copy address" />
@@ -721,98 +957,105 @@ export function TerminalApp() {
                   </div>
                 ) : null}
               </Panel>
-
-              <Panel
-                title="WBNB market"
-                action={
-                  <Button onClick={readMarket} disabled={!!busy}>
-                    Read market
-                  </Button>
-                }
-              >
-                {marketRead ? (
-                  <div className="stat-grid">
-                    <StatTile label="Price" value={marketRead.impliedPrice} hint="From the WBNB and USDT reserves" />
-                    <StatTile label="WBNB reserve" value={marketRead.wbnbReserve} />
-                    <StatTile label={`${marketRead.quoteSymbol} reserve`} value={marketRead.quoteReserve} />
-                    <StatTile label="WBNB supply" value={marketRead.supply} />
-                    <StatTile label="Pairs" value={marketRead.pairs} />
-                    <StatTile label="Read time" value={formatMs(marketRead.ms)} />
-                  </div>
-                ) : (
-                  <EmptyState
-                    title="No market read yet"
-                    body="Read WBNB supply and the live WBNB market through the private route."
-                    action={
-                      <Button onClick={readMarket} disabled={!!busy}>
-                        Read market
-                      </Button>
-                    }
-                  />
-                )}
-              </Panel>
             </>
           ) : null}
 
           {view === "broadcast" ? (
-            <Panel title="Broadcast">
+            <Panel title="Send privately">
               <p className="muted">
-                Faraday signs in this browser and sends the transaction only through the private route.
+                The wallet signs in this browser. Faraday broadcasts the signed transaction only through the private route.
               </p>
-              {networkId !== 97 ? (
+              {!shieldReady ? (
                 <EmptyState
-                  title="Switch to Testnet to send"
-                  body="Private sending is available on BNB Testnet, so a real wallet is never put at risk."
+                  title="Turn on the shield first"
+                  body="A send waits until the private route is up. Faraday will not broadcast on the ordinary network."
                   action={
-                    <Button variant="secondary" onClick={() => changeNetwork("testnet")}>
-                      Switch to Testnet
+                    <Button onClick={engageShield} disabled={!!busy || tunnelState === "bootstrapping"}>
+                      Turn on shield
                     </Button>
                   }
                 />
+              ) : !walletReady ? (
+                <>
+                  <EmptyState
+                    title="Connect a wallet"
+                    body="Connect a browser wallet to sign, or use a temporary testnet wallet."
+                    action={<ConnectWalletButton />}
+                  />
+                  <div className="row" style={{ justifyContent: "center" }}>
+                    <button type="button" className="text-button" onClick={startBurner}>
+                      Use a temporary testnet wallet
+                    </button>
+                  </div>
+                </>
+              ) : confirmation?.hash || confirmation?.href ? (
+                <div className="confirm-card">
+                  <h3>{confirmation.title}</h3>
+                  <p>{confirmation.detail}</p>
+                  {confirmation.hash ? (
+                    <p className="confirm-hash">{confirmation.hash}</p>
+                  ) : null}
+                  <div className="row">
+                    {confirmation.href ? (
+                      <a className="btn btn-blue" href={confirmation.href} target="_blank" rel="noreferrer">
+                        {confirmation.hash ? "Open on BscScan" : "Open BNB testnet faucet"}
+                      </a>
+                    ) : null}
+                    {confirmation.proof ? <CopyButton value={confirmation.proof} label="Copy private-send proof" /> : null}
+                    {confirmation.hash ? <CopyButton value={confirmation.hash} label="Copy transaction" /> : null}
+                  </div>
+                  <div className="row" style={{ marginTop: 12 }}>
+                    <Button
+                      variant="secondary"
+                      onClick={() => {
+                        setConfirmation(null);
+                        setSendAmount("");
+                      }}
+                    >
+                      Send another
+                    </Button>
+                  </div>
+                </div>
               ) : (
                 <>
-                  {burner ? (
-                    <>
-                      <div className="field">
-                        <label htmlFor="test-key">Test private key, kept in memory</label>
-                        <input
-                          id="test-key"
-                          type="password"
-                          value={importKey}
-                          onChange={(event) => setImportKey(event.target.value)}
-                          placeholder="0x…"
-                          autoComplete="off"
-                        />
-                      </div>
-                      <div className="row" style={{ marginTop: 10 }}>
-                        <Button variant="secondary" onClick={generateBurner} disabled={!!busy}>
-                          Create another wallet
-                        </Button>
-                        <Button variant="secondary" onClick={importBurner} disabled={!!busy}>
-                          Import test key
-                        </Button>
-                        <Button onClick={signAndBroadcast} disabled={!!busy}>
-                          Sign and send
-                        </Button>
-                      </div>
-                      <p className="notice" style={{ marginTop: 12 }}>
-                        Active wallet {redactIps ? maskAddress(burner.address) : burner.address}. The key
-                        stays in this page and is never written to the audit.
-                      </p>
-                    </>
-                  ) : (
-                    <>
-                      <EmptyState
-                        title="Create a test wallet"
-                        body="A new test wallet is created in this browser. Nothing is sent until you ask."
-                        action={
-                          <Button onClick={generateBurner} disabled={!!busy}>
-                            Create test wallet
-                          </Button>
-                        }
+                  <div className="send-form">
+                    <div className="field">
+                      <label htmlFor="send-to">To</label>
+                      <input
+                        id="send-to"
+                        value={sendTo}
+                        onChange={(event) => setSendTo(event.target.value)}
+                        placeholder="0x…"
+                        autoComplete="off"
                       />
-                      <div className="field" style={{ marginTop: 8 }}>
-                        <label htmlFor="test-key">Or import a test private key, kept in memory</label>
+                    </div>
+                    <div className="field">
+                      <label htmlFor="send-amount">Amount ({network.nativeSymbol})</label>
+                      <input
+                        id="send-amount"
+                        value={sendAmount}
+                        onChange={(event) => setSendAmount(event.target.value)}
+                        placeholder="0.0"
+                        inputMode="decimal"
+                        autoComplete="off"
+                      />
+                    </div>
+                  </div>
+                  <div className="row" style={{ marginTop: 14 }}>
+                    <Button onClick={openReview} disabled={!!busy || wrongNetwork}>
+                      Review send
+                    </Button>
+                    <button type="button" className="text-button" onClick={startBurner}>
+                      Use a temporary testnet wallet
+                    </button>
+                  </div>
+                  {burnerActive ? (
+                    <>
+                      <p className="notice" style={{ marginTop: 12 }}>
+                        Temporary wallet {redactIps ? maskAddress(burner!.address) : burner!.address}. The key stays in this page.
+                      </p>
+                      <div className="field" style={{ marginTop: 12 }}>
+                        <label htmlFor="test-key">Import a test private key, kept in memory</label>
                         <input
                           id="test-key"
                           type="password"
@@ -828,19 +1071,16 @@ export function TerminalApp() {
                         </Button>
                       </div>
                     </>
-                  )}
-                  {broadcast ? (
-                    <div className="stat-grid" style={{ marginTop: 14 }}>
-                      <StatTile label="Result" value={broadcast.title} hint={broadcast.detail} />
-                      {broadcast.hash ? <StatTile label="Transaction" value={`${broadcast.hash.slice(0, 10)}…`} /> : null}
-                    </div>
                   ) : null}
-                  {broadcast?.hash ? <CopyButton value={broadcast.hash} label="Copy transaction" /> : null}
-                  {broadcast?.href ? (
-                    <div className="row" style={{ marginTop: 8 }}>
-                      <a className="text-link" href={broadcast.href} target="_blank" rel="noreferrer">
-                        {broadcast.hash ? "Open transaction on BscScan" : "Open BNB testnet faucet"}
-                      </a>
+                  {confirmation ? (
+                    <div className="notice" style={{ marginTop: 14 }}>
+                      <strong>{confirmation.title}</strong>
+                      <p>{confirmation.detail}</p>
+                      {confirmation.href ? (
+                        <a className="text-link" href={confirmation.href} target="_blank" rel="noreferrer">
+                          Open BNB testnet faucet
+                        </a>
+                      ) : null}
                     </div>
                   ) : null}
                 </>
@@ -923,12 +1163,48 @@ export function TerminalApp() {
                   <CopyButton value={reportPreview} label="Copy detail" />
                 </details>
               ) : null}
-              {!shieldReady && tunnelState === "disconnected" ? (
-                <p className="muted">The audit turns the shield on if it is not already running.</p>
-              ) : null}
             </Panel>
           ) : null}
         </main>
+      </div>
+
+      <SiteFooter slim />
+
+      {review ? (
+        <div className="sheet-backdrop" role="presentation" onClick={() => setReview(null)}>
+          <div
+            className="review-sheet"
+            role="dialog"
+            aria-labelledby="review-title"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <h2 id="review-title">Review send</h2>
+            <dl>
+              <div><dt>From</dt><dd>{redactIps ? maskAddress(activeAddress) : activeAddress}</dd></div>
+              <div><dt>To</dt><dd>{redactIps ? maskAddress(review.to) : review.to}</dd></div>
+              <div><dt>Amount</dt><dd>{review.amount} {network.nativeSymbol}</dd></div>
+              <div><dt>Network fee</dt><dd>{review.fee}</dd></div>
+              <div><dt>Network</dt><dd>{network.name}</dd></div>
+            </dl>
+            {networkId === 56 ? (
+              <p className="notice">This sends real BNB on Mainnet. Check the recipient and amount before you sign.</p>
+            ) : null}
+            <div className="row">
+              <Button onClick={confirmSend} disabled={!!busy}>
+                Sign and send privately
+              </Button>
+              <Button variant="secondary" onClick={() => setReview(null)} disabled={!!busy}>
+                Back
+              </Button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      <div className="toast-stack" aria-live="polite">
+        {toasts.map((item) => (
+          <div className="toast" key={item.id}>{item.message}</div>
+        ))}
       </div>
     </div>
   );

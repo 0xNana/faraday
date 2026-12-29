@@ -1,6 +1,7 @@
 import { BrandLockup } from "@/components/ui/Controls";
-import { ParticleCage } from "@/components/landing/ParticleCage";
+import { RouteStory } from "@/components/landing/RouteStory";
 import { ProofStrip } from "@/components/landing/ProofStrip";
+import { SiteFooter } from "@/components/SiteFooter";
 
 export function LandingPage() {
   return (
@@ -11,6 +12,7 @@ export function LandingPage() {
           <a href="#how">How it works</a>
           <a href="#proof">Proof</a>
           <a href="#compare">Compare</a>
+          <a href="/docs">Docs</a>
         </nav>
         <a className="btn btn-blue" href="/terminal">
           Open terminal
@@ -38,9 +40,7 @@ export function LandingPage() {
               </a>
             </div>
           </div>
-          <div className="hero-visual">
-            <ParticleCage />
-          </div>
+          <RouteStory />
 
           <div className="product-peek" aria-hidden="true">
             <div className="peek-bar">
@@ -135,6 +135,7 @@ export function LandingPage() {
           </a>
         </section>
       </main>
+      <SiteFooter />
     </div>
   );
 }

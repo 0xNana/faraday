@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { JetBrains_Mono, Mona_Sans, Schibsted_Grotesk } from "next/font/google";
+import { Providers } from "@/components/wallet/Providers";
 import "./globals.css";
 
 const schibsted = Schibsted_Grotesk({
@@ -33,7 +34,9 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       lang="en"
       className={`${schibsted.variable} ${mona.variable} ${jetbrains.variable} h-full antialiased`}
     >
-      <body className="min-h-full">{children}</body>
+      <body className="min-h-full">
+        <Providers>{children}</Providers>
+      </body>
     </html>
   );
 }
