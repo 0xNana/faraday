@@ -1,6 +1,7 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import { JetBrains_Mono, Mona_Sans, Schibsted_Grotesk } from "next/font/google";
 import { Providers } from "@/components/wallet/Providers";
+import { THEME_BOOT } from "@/lib/theme";
 import "./globals.css";
 
 const schibsted = Schibsted_Grotesk({
@@ -28,12 +29,21 @@ export const metadata: Metadata = {
   icons: { icon: "/favicon.svg" },
 };
 
+export const viewport: Viewport = {
+  themeColor: "#fafaf9",
+};
+
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
     <html
       lang="en"
+      data-theme="light"
+      suppressHydrationWarning
       className={`${schibsted.variable} ${mona.variable} ${jetbrains.variable} h-full antialiased`}
     >
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: THEME_BOOT }} />
+      </head>
       <body className="min-h-full">
         <Providers>{children}</Providers>
       </body>

@@ -1,4 +1,5 @@
 import { BrandLockup } from "@/components/ui/Controls";
+import { ThemeToggle } from "@/components/ThemeToggle";
 import { RouteStory } from "@/components/landing/RouteStory";
 import { ProofStrip } from "@/components/landing/ProofStrip";
 import { SiteFooter } from "@/components/SiteFooter";
@@ -14,9 +15,12 @@ export function LandingPage() {
           <a href="#compare">Compare</a>
           <a href="/docs">Docs</a>
         </nav>
-        <a className="btn btn-blue" href="/terminal">
-          Open terminal
-        </a>
+        <div className="nav-actions">
+          <ThemeToggle />
+          <a className="btn btn-blue" href="/terminal">
+            Open terminal
+          </a>
+        </div>
       </header>
 
       <main>

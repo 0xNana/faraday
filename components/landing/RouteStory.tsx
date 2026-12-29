@@ -112,10 +112,17 @@ export function RouteStory() {
       const route = points as Array<{ x: number; y: number }>;
 
       const drawn = mode === "without" ? jagged(route[0], route[1]) : route;
-      context.lineWidth = mode === "with" ? 2 : 3;
+      const dark = document.documentElement.dataset.theme === "dark";
+      context.lineWidth = mode === "with" ? (dark ? 2 : 2.25) : 3;
       context.lineJoin = "round";
       context.lineCap = "round";
-      context.strokeStyle = mode === "with" ? "rgba(0, 145, 253, 0.8)" : "rgba(255, 199, 92, 0.95)";
+      context.strokeStyle = mode === "with"
+        ? dark
+          ? "rgba(0, 145, 253, 0.85)"
+          : "#0091fd"
+        : dark
+          ? "rgba(255, 199, 92, 0.95)"
+          : "rgba(154, 107, 0, 0.95)";
       context.beginPath();
       drawn.forEach((point, index) => {
         if (index === 0) context.moveTo(point.x, point.y);
@@ -131,18 +138,18 @@ export function RouteStory() {
           const drift = reduced ? (i / 16) * 0.92 : ((elapsed / 4200 + i / 16) % 1);
           const cover = sample(route, drift);
           context.beginPath();
-          context.fillStyle = "rgba(126, 188, 255, 0.42)";
+          context.fillStyle = dark ? "rgba(126, 188, 255, 0.42)" : "rgba(0, 112, 201, 0.55)";
           context.arc(cover.x, cover.y, 3.2, 0, Math.PI * 2);
           context.fill();
         }
-        drawCage(context, route[1], elapsed, reduced);
+        drawCage(context, route[1], elapsed, reduced, dark);
       }
 
       const packet = sample(drawn, travel);
       const identified = (mode === "without" && travel < 0.78) || (mode === "with" && travel < 0.14);
       context.beginPath();
-      context.fillStyle = mode === "with" ? "#d7ecff" : "#ffe3a3";
-      context.shadowColor = mode === "with" ? "rgba(0, 145, 253, 0.95)" : "rgba(255, 199, 92, 0.95)";
+      context.fillStyle = mode === "with" ? (dark ? "#d7ecff" : "#0070c9") : dark ? "#ffe3a3" : "#9a6b00";
+      context.shadowColor = mode === "with" ? "rgba(0, 145, 253, 0.95)" : dark ? "rgba(255, 199, 92, 0.95)" : "rgba(154, 107, 0, 0.55)";
       context.shadowBlur = 18;
       context.arc(packet.x, packet.y, 7, 0, Math.PI * 2);
       context.fill();
@@ -156,9 +163,9 @@ export function RouteStory() {
         const labelX = Math.max(10, Math.min(anchor.x - 54, width - 118));
         const labelY = anchor.y - 28;
         context.font = "12px ui-sans-serif, system-ui, sans-serif";
-        context.fillStyle = "#f2f3f8";
+        context.fillStyle = dark ? "#f2f3f8" : "#0b0b0f";
         context.fillText("Your IP + wallet", labelX, labelY);
-        context.fillStyle = "rgba(242, 243, 248, 0.72)";
+        context.fillStyle = dark ? "rgba(242, 243, 248, 0.72)" : "rgba(11, 11, 15, 0.62)";
         context.fillText("method · timing", labelX, labelY + 14);
       }
 
@@ -170,11 +177,13 @@ export function RouteStory() {
     const observer = new ResizeObserver(onResize);
     observer.observe(stage);
     window.addEventListener("resize", onResize);
+    window.addEventListener("faraday-theme", onResize);
     return () => {
       running = false;
       window.cancelAnimationFrame(raf);
       observer.disconnect();
       window.removeEventListener("resize", onResize);
+      window.removeEventListener("faraday-theme", onResize);
     };
   }, [mode, cycle, path, reduced]);
 
@@ -294,6 +303,7 @@ function drawCage(
   center: { x: number; y: number },
   elapsed: number,
   reduced: boolean,
+  dark: boolean,
 ) {
   const spin = reduced ? 0.4 : elapsed * 0.0007;
   for (let i = 0; i < 42; i += 1) {
@@ -302,7 +312,8 @@ function drawCage(
     const x = center.x + Math.cos(angle) * radius;
     const y = center.y + Math.sin(angle * 1.15) * (radius * 0.78);
     context.beginPath();
-    context.fillStyle = `rgba(0, 145, 253, ${0.25 + (i % 5) * 0.1})`;
+    const alpha = dark ? 0.25 + (i % 5) * 0.1 : 0.38 + (i % 5) * 0.1;
+    context.fillStyle = `rgba(0, 145, 253, ${alpha})`;
     context.arc(x, y, 1.3, 0, Math.PI * 2);
     context.fill();
   }

@@ -56,6 +56,7 @@ import {
   type InjectedEthereum,
 } from "@/lib/wallet";
 import { documentationIp, maskAddress } from "@/lib/redact";
+import { ThemeToggle } from "@/components/ThemeToggle";
 import {
   BrandLockup,
   Button,
@@ -627,6 +628,7 @@ export function TerminalApp() {
           />
           <StatusPill state={tunnelState} />
           <Toggle checked={redactIps} onChange={setRedactIps} label="Hide addresses" />
+          <ThemeToggle />
           <WalletPill
             redact={redactIps}
             burnerAddress={burner?.address}
